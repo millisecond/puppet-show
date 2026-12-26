@@ -37,6 +37,8 @@ h1{font-size:clamp(34px,6vw,64px);text-shadow:0 4px 0 #26390f}
 .die b{width:72%;height:72%;margin:auto;border-radius:50%}.die b.dot{background:#b5301f}
 #opts{display:flex;gap:26px;justify-content:center;flex-wrap:wrap}
 #opts button{min-width:190px;height:min(26vh,180px);padding:0 28px;border-radius:34px;background:#ffcf33;color:#2d2100;box-shadow:0 9px 0 #ad7f00;font-size:min(13vh,88px);font-weight:900;transition:opacity .4s,transform .4s}
+#opts.wait button:not(.bad){opacity:.35;pointer-events:none}#opts button.bad{background:#d9442f;box-shadow:0 9px 0 #7d2115;color:#fff;pointer-events:none;animation:shake .5s}
+@keyframes shake{20%,60%{transform:translateX(-16px)}40%,80%{transform:translateX(16px)}}
 #opts button.no{opacity:.22;transform:scale(.8);pointer-events:none}#opts button.hint{outline:9px solid #fff}
 #opts button.yes{background:#7ee04f;box-shadow:0 0 70px #d8ff7a;transform:scale(1.25)}
 svg.shape{width:min(18vh,130px);height:min(18vh,130px);display:block;margin:auto}#ask svg.shape{width:min(32vh,230px);height:min(32vh,230px)}
@@ -74,7 +76,7 @@ svg.shape{width:min(18vh,130px);height:min(18vh,130px);display:block;margin:auto
     <button id="cloth">Pick the cloth</button><button id="clothOff">Turn off</button>
     <label>How much cloth to remove<input id="tol" type="range" min="4" max="40" value="15"></label>
     <label>Voice speed (left is slower)<input id="talk" type="range" min="30" max="100" value="50"></label>
-    <label>Sparkles when things move<input id="sens" type="range" min="0" max="100" value="55"></label>
+    <label>Sparkles when things move<input id="sens" type="range" min="0" max="100" value="0"></label>
     <button id="close">Done</button>
   </aside>
 </main>
@@ -187,12 +189,15 @@ function loadScene() {
 }
 function setRect() {
   const full = key || picking;
-  R = full ? { x: 0, y: 0, w: W, h: H } : { x: Math.round(W * .11), y: 26, w: Math.round(W * .78), h: 674 };
-  fc = mk(R.w, R.h); fg = fc.getContext('2d'); mask = mk(R.w, R.h); const m = mask.getContext('2d'), p = 34;
-  m.shadowColor = '#000'; m.shadowBlur = 34; m.shadowOffsetX = R.w * 2; m.translate(-R.w * 2, 0); rr(m, p, p, R.w - p * 2, R.h - p * 2, 90, '#000'); prev = null;
+  // Show the whole camera picture, uncropped and with room around it, because he sits close.
+  const as = cam.videoWidth ? cam.videoWidth / cam.videoHeight : 4 / 3, room = picking ? H : full ? H * .86 : 590, rh = Math.min(room, W * (full ? 1 : .74) / as), rw = rh * as;
+  R = { x: Math.round((W - rw) / 2), y: Math.round(full ? H - rh : 58 + (590 - rh) / 2), w: Math.round(rw), h: Math.round(rh), as };
+  fc = mk(R.w, R.h); fg = fc.getContext('2d'); mask = mk(R.w, R.h); const m = mask.getContext('2d'), p = 20;
+  m.shadowColor = '#000'; m.shadowBlur = 20; m.shadowOffsetX = R.w * 2; m.translate(-R.w * 2, 0); rr(m, p, p, R.w - p * 2, R.h - p * 2, 60, '#000'); prev = null;
 }
 function grabFrame() {
   if (!cam.videoWidth || cam.readyState < 2) return false;
+  if (Math.abs(cam.videoWidth / cam.videoHeight - R.as) > .01) setRect(); // camera started or the iPad was turned
   const vw = cam.videoWidth, vh = cam.videoHeight, k = Math.min(vw / R.w, vh / R.h), sw = R.w * k, sh = R.h * k;
   fg.save(); fg.globalCompositeOperation = 'copy'; fg.translate(R.w, 0); fg.scale(-1, 1); fg.drawImage(cam, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, R.w, R.h); fg.restore(); return true;
 }
@@ -221,15 +226,15 @@ function motion() {
   for (let i = 0; i < cur.length; i++) cur[i] = d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11;
   if (prev) {
     for (let i = 0; i < cur.length; i++) mean += cur[i] - prev[i]; mean /= cur.length; // ignores whole-picture brightness changes
-    const s = +$('sens').value, th = 62 - s * .45; let n = 0; const hot = [];
+    const s = +$('sens').value, th = 37; let n = 0; const hot = [];
     for (let i = 0; i < cur.length; i++) if (Math.abs(cur[i] - prev[i] - mean) > th) { n++; hot.push(i); }
     energy += (Math.min(1, n / 90) - energy) * .3;
-    if (s > 0) for (let k = 0; k < Math.min(5, hot.length / 2); k++) { const i = hot[Math.random() * hot.length | 0]; spark(R.x + (i % MW + Math.random()) / MW * R.w, R.y + ((i / MW | 0) + Math.random()) / MH * R.h); }
-    const n2 = [0, 0], sx = [0, 0], sy = [0, 0], split = face.on > .3 ? face.x : W / 2;
+    if (s > 0) for (let k = 0; k < Math.min(s / 18, hot.length / 2); k++) { const i = hot[Math.random() * hot.length | 0]; spark(R.x + (i % MW + Math.random()) / MW * R.w, R.y + ((i / MW | 0) + Math.random()) / MH * R.h); }
+    const n2 = [0, 0], sx = [0, 0], sy = [0, 0], A = dolls.map(d => ({ x: d.x, y: d.y }));
     for (const i of hot) {
       const x = R.x + (i % MW + .5) / MW * R.w, y = R.y + ((i / MW | 0) + .5) / MH * R.h;
       if (face.on > .3 && Math.hypot(x - face.x, y - face.y) < face.w * .75) continue;
-      const k = x < split ? 0 : 1; n2[k]++; sx[k] += x; sy[k] += y;
+      const k = Math.hypot(x - A[0].x, y - A[0].y) < Math.hypot(x - A[1].x, y - A[1].y) ? 0 : 1; n2[k]++; sx[k] += x; sy[k] += y;
     }
     dolls.forEach((d, k) => { if (n2[k] > 2) { const a = d.e < .05 ? 1 : .4; d.x += (sx[k] / n2[k] - d.x) * a; d.y += (sy[k] / n2[k] - d.y) * a; d.e += (Math.min(1, n2[k] / 22) - d.e) * .5; } else d.e *= .88; });
   } prev = cur;
@@ -269,18 +274,36 @@ function drawHat() { // something to wear in each place
   c.restore();
 }
 
-/* ---------- The show answers the dolls ---------- */
-let near = 0, coolHug = 0, visited = false, busy = 0;
+/* ---------- One thing to discover: dolls hug, hearts happen ---------- */
+let near = 0, armed = true, still = 0, hugT = 0, hugs = [], recT0 = 0, hugX = 0, hugY = 0;
+function resetDolls() { dolls.forEach((d, k) => { d.x = R.x + R.w * (k ? .75 : .25); d.y = R.y + R.h * .6; d.e = 0; }); near = still = 0; armed = true; }
 function react(dt) {
-  coolHug -= dt; const [a, b] = dolls;
-  for (const d of dolls) if (d.e > .15) { g.globalCompositeOperation = 'lighter'; g.save(); g.globalAlpha = Math.min(.55, d.e * .7); glow(g, d.x, d.y, 150, d.c); g.restore(); g.globalCompositeOperation = 'source-over'; }
-  near = a.e > .12 && b.e > .12 && Math.hypot(a.x - b.x, a.y - b.y) < W * .26 ? near + dt : Math.max(0, near - dt * 2);
-  if (near > .25 && coolHug <= 0) { // dolls together: hearts
-    coolHug = 1.8; const x = (a.x + b.x) / 2, y = (a.y + b.y) / 2; for (let i = 0; i < 16; i++) add({ k: 'h', x: x + rnd(-60, 60), y: y + rnd(-40, 40), vx: rnd(-90, 90), vy: rnd(-230, -90), g: 0, r: rnd(16, 34), life: 1, d: .55, c: ['#ff4f7b', '#ff8ad0', '#ff2e55'][i % 3], a: rnd(-.3, .3), va: 0 });
-    [76, 79, 84].forEach((n, i) => tone(hz(n), ac.currentTime + i * .09, .35, 'triangle', .2, out));
-  }
-  busy = energy > .14 ? busy + dt : Math.max(0, busy - dt * .5);
-  if (!visited && busy > 1.6) { visited = true; SUR[['donkey', 'dragon', 'onions', 'fireworks'][scene]](); } // lots of dancing: a visitor comes, once a show
+  const [a, b] = dolls, gap = Math.hypot(a.x - b.x, a.y - b.y); hugT = Math.max(0, hugT - dt);
+  still = a.e < .05 && b.e < .05 ? still + dt : 0; if (still > 1.5) resetDolls();
+  if (!armed && gap > R.w * .42) { armed = true; near = 0; } // they have to part before the next hug counts
+  near = a.e > .1 && b.e > .1 && gap < R.w * .35 ? Math.min(.4, near + dt) : Math.max(0, near - dt * 2);
+  if (armed && gap < R.w * .35 && near > .25 && hugT <= 0) hug((a.x + b.x) / 2, (a.y + b.y) / 2);
+}
+function hug(x, y) {
+  armed = false; near = 0; hugT = 3; hugX = (x + W / 2) / 2; hugY = H * .5; // near them, but always well inside the screen
+  hugs.push((performance.now() - recT0) / 1000); hugSound();
+  for (let i = 0; i < 46; i++) { const a = rnd(0, TAU), v = rnd(120, 520); add({ k: 'h', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 80, g: -30, r: rnd(22, 58), life: 1, d: .36, c: ['#ff4f7b', '#ff8ad0', '#ff2e55'][i % 3], a: rnd(-.3, .3), va: 0 }); }
+}
+function hugSound() { const t = ac.currentTime;[72, 76, 79, 84, 88, 91].forEach((n, i) => tone(hz(n), t + i * .07, 1.2, 'sine', .22, out));[60, 67, 76].forEach(n => tone(hz(n), t + .45, 1.8, 'triangle', .13, out)); }
+function heart(c, x, y, r, col) { c.fillStyle = col; c.beginPath(); c.moveTo(x, y + r); c.bezierCurveTo(x - r * 1.7, y - r * .1, x - r * .8, y - r * 1.3, x, y - r * .45); c.bezierCurveTo(x + r * .8, y - r * 1.3, x + r * 1.7, y - r * .1, x, y + r); c.fill(); }
+function drawHug() { // everything else dims behind one giant heart
+  if (hugT <= 0) return; const u = 3 - hugT, k = Math.min(1, u * 3) * Math.min(1, hugT * 2); g.fillStyle = `rgba(90,0,45,${.38 * k})`; g.fillRect(0, 0, W, H);
+  g.globalAlpha = .6 * k; heart(g, hugX, hugY - 40, (170 + Math.sin(u * 6) * 14) * Math.min(1, u * 3), '#ff3d6e'); g.globalAlpha = 1;
+}
+function toon(c, x, y, d, col, hair) { // a cartoon doll facing d
+  c.save(); c.translate(x, y); c.scale(d, 1); c.lineCap = 'round'; c.strokeStyle = '#f2c8a0'; c.lineWidth = 24; c.beginPath(); c.moveTo(20, 10); c.lineTo(88, -14); c.stroke(); c.beginPath(); c.moveTo(-22, 110); c.lineTo(-22, 165); c.moveTo(22, 110); c.lineTo(22, 165); c.stroke();
+  poly(c, col, -34, -22, 34, -22, 68, 122, -68, 122); el(c, -8, -90, 72, 76, hair); el(c, 5, -80, 58, 62, '#f2c8a0'); el(c, 22, -86, 7, 10, '#3a2417'); el(c, -14, -86, 7, 10, '#3a2417'); c.strokeStyle = '#b5304f'; c.lineWidth = 5; c.beginPath(); c.arc(6, -66, 18, .3, 2.8); c.stroke(); poly(c, hair, -58, -96, 6, -156, 60, -100, 6, -122); c.restore();
+}
+let demoT = 0, demoHit = false;
+function drawDemo(dt) { // before the curtain opens: this is the move, this is what it does
+  demoT += dt; const u = demoT % 2.6, near = clamp((u - .5) / .8, 0, 1), d = 330 - near * 262, y = H * .53; g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(0, 0, W, H);
+  toon(g, W / 2 - d, y, 1, '#4aa3df', '#6b3f1d'); toon(g, W / 2 + d, y, -1, '#f2b632', '#c9562b');
+  if (near >= 1) { const v = u - 1.3; heart(g, W / 2, y - 215, 95 * Math.min(1, v * 5) + Math.sin(v * 9) * 5, '#ff4f7b'); if (!demoHit) { demoHit = true; hugSound(); } } else demoHit = false;
 }
 const COL = ['#ffe45c', '#ff8ad0', '#8df0ff', '#b6ff7a', '#fff'];
 function add(p) { if (parts.length < 260) parts.push(p); }
@@ -318,8 +341,8 @@ const TUNES = {
 };
 function sched() {
   if (!ac || ac.state !== 'running') return;
-  if (micAn) { micAn.getFloatTimeDomainData(micBuf); let e = 0; for (const v of micBuf) e += v * v; musicBus.gain.setTargetAtTime(Math.sqrt(e / micBuf.length) > .045 ? .5 : .85, ac.currentTime, .25); } // music dips while he talks
-  mel.gain.setTargetAtTime(.2 + Math.min(1, energy * 3) * .8, ac.currentTime, .15);
+  if (micAn) { micAn.getFloatTimeDomainData(micBuf); let e = 0; for (const v of micBuf) e += v * v; musicBus.gain.setTargetAtTime(Math.sqrt(e / micBuf.length) > .045 || hugT > 0 ? .3 : .6, ac.currentTime, .25); } // music dips while he talks
+  mel.gain.setTargetAtTime(hugT > 0 ? .0001 : .6, ac.currentTime, .15);
   if (!song) return; const q = SPB[song] / 2; if (nextT < ac.currentTime - .3) { nextT = ac.currentTime + .05; } while (nextT < ac.currentTime + .2) { TUNES[song](step, nextT, q); step++; nextT += q; }
 }
 function play(name) { song = song === name ? null : name; step = 0; if (ac) songT0 = nextT = ac.currentTime + .06; }
@@ -344,10 +367,11 @@ function drawSurprise(dt) {
 let stream, micSrc, rec, chunks = [], blob, state = 'hello', curtain = 1, curtainTo = 1, ends = 0, capT;
 async function openCam() {
   if (stream && stream.getVideoTracks().some(t => t.readyState === 'live')) return true;
-  const video = { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio = { echoCancellation: true, noiseSuppression: true };
+  const video = { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 960 }, frameRate: { ideal: 30 } }, audio = { echoCancellation: true, noiseSuppression: true };
   try {
     if (!navigator.mediaDevices) throw { name: 'Insecure' };
     try { stream = await navigator.mediaDevices.getUserMedia({ video, audio }); } catch (e) { stream = await navigator.mediaDevices.getUserMedia({ video }); }
+    try { const v = stream.getVideoTracks()[0], c = v.getCapabilities && v.getCapabilities(); if (c && c.zoom && c.zoom.min < 1) await v.applyConstraints({ advanced: [{ zoom: c.zoom.min }] }); } catch (e) { } // widest view, where the iPad offers it
     cam.srcObject = stream; await cam.play().catch(() => { });
     if (micSrc) micSrc.disconnect(); micAn = null;
     if (stream.getAudioTracks().length) { micSrc = ac.createMediaStreamSource(stream); micAn = ac.createAnalyser(); micAn.fftSize = 1024; micBuf = new Float32Array(1024); micSrc.connect(micAn); micSrc.connect(recBus); } // recorded, never played through the speaker
@@ -360,14 +384,14 @@ function startRec() {
     const s = cv.captureStream(30); recBus.stream.getAudioTracks().forEach(t => s.addTrack(t));
     const type = ['video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t)), mine = [];
     const r = new MediaRecorder(s, { mimeType: type, videoBitsPerSecond: 2500000 }); r.ondataavailable = e => e.data.size && mine.push(e.data); r.onstop = () => { clearTimeout(capT); if (mine.length) blob = new Blob(mine, { type: (type || 'video/mp4').split(';')[0] }); if (state === 'ending') showReplay(); };
-    r.start(); rec = r; capT = setTimeout(() => { if (rec === r && r.state === 'recording') r.stop(); }, 600000); // keeps the first 10 minutes
+    r.start(); recT0 = performance.now(); rec = r; capT = setTimeout(() => { if (rec === r && r.state === 'recording') r.stop(); }, 600000); // keeps the first 10 minutes
   } catch (e) { rec = null; }
 }
 function setState(s) {
   state = s; $('hello').hidden = s !== 'hello'; $('pick').hidden = s !== 'pick'; $('quiz').hidden = s !== 'quiz'; $('gear').hidden = s !== 'pick'; $('save').hidden = s !== 'replay';
   $('bar').hidden = s !== 'replay'; replay.hidden = s !== 'replay'; if (s !== 'pick') $('panel').hidden = true;
 }
-[['🔁', 'Watch again', '', () => { replay.currentTime = 0; replay.play(); }], ['🎭', 'New show', 'dance', () => newShow()]].forEach(([icon, label, cls, fn]) => { const b = document.createElement('button'), i = document.createElement('i'); b.className = 'b ' + cls; i.textContent = icon; b.append(i, label); b.onclick = fn; $('bar').append(b); });
+[['🔁', 'Watch again', '', () => { told = 0; replay.currentTime = 0; replay.play(); }], ['🎭', 'New show', 'dance', () => newShow()]].forEach(([icon, label, cls, fn]) => { const b = document.createElement('button'), i = document.createElement('i'); b.className = 'b ' + cls; i.textContent = icon; b.append(i, label); b.onclick = fn; $('bar').append(b); });
 const SONGS = ['happy', 'spooky', 'happy', 'dance'];
 let place = -1, left = 0, total = 10, count = 0, run = 0;
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -379,7 +403,7 @@ const DOTS = [[], [4], [2, 6], [2, 4, 6], [0, 2, 6, 8], [0, 2, 4, 6, 8], [0, 2, 
 const shuf = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0;[a[i], a[j]] = [a[j], a[i]]; } return a; };
 const die = n => '<div class="die">' + Array.from({ length: 9 }, (_, i) => `<b class="${DOTS[n].includes(i) ? 'dot' : ''}"></b>`).join('') + '</div>';
 const shape = n => `<svg class="shape" viewBox="0 0 100 100" fill="#7a3fa0">${SHAPES[n]}</svg>`;
-let q = null, lastA = '', retry = null, qn = 0, answered = false;
+let q = null, lastA = '', retry = null, qn = 0, answered = false, misses = 0;
 let sayT;
 function say(...words) { // one short phrase at a time, slowly, with a pause between
   clearTimeout(sayT); try { speechSynthesis.cancel(); } catch (e) { return; }
@@ -396,39 +420,45 @@ function build(kind, ans, flip) { // flip: show the word, choose the picture
   return { kind, ans, flip, opts: shuf([ans, ...shuf(pool.filter(a => a !== ans)).slice(0, $('many').value - 1)]), say: kind === 'num' ? NUM[ans] : ans };
 }
 function startQuiz() {
-  if (state !== 'pick') return; q = makeQ(); answered = false; const me = q; setState('quiz'); $('opts').replaceChildren();
+  if (state !== 'pick') return; q = makeQ(); answered = false; misses = 0; $('opts').className = ''; const me = q; setState('quiz'); $('opts').replaceChildren();
   $('ask').innerHTML = q.kind === 'num' ? die(1) : q.kind === 'shape' ? shape(q.ans) : q.flip ? `<span class="word">${q.ans}</span>` : `<span class="pic">${WORDS[q.ans]}</span>`;
-  const ready = () => { if (q !== me) return; say(q.say); q.opts.forEach(o => { const b = document.createElement('button'); b.dataset.a = o; b.setAttribute('aria-label', o); b.innerHTML = q.kind === 'shape' ? shape(o) : q.flip ? WORDS[o] : o; b.onclick = () => choose(b); $('opts').append(b); }); };
+  const ready = () => { if (q !== me) return; say(q.say); setTimeout(() => { if (q !== me || state !== 'quiz') return; q.opts.forEach(o => { const b = document.createElement('button'); b.dataset.a = o; b.setAttribute('aria-label', o); b.innerHTML = q.kind === 'shape' ? shape(o) : q.flip ? WORDS[o] : o; b.onclick = () => choose(b); $('opts').append(b); }); }, 1100); }; // hear it first, then the choices appear
   if (q.kind !== 'num') return ready();
   let i = 0; const roll = setInterval(() => { // roll the die
     const end = ++i >= 12; $('ask').innerHTML = die(end ? +q.ans : 1 + Math.random() * 6 | 0); $('ask').firstChild.style.transform = end ? '' : `rotate(${rnd(-25, 25)}deg) translateY(${-Math.abs(Math.sin(i)) * 30}px)`; hiss(ac.currentTime, .04, 1200, .2, out, 'bandpass'); if (end) { clearInterval(roll); ready(); }
   }, 100);
 }
 function choose(b) {
-  if (answered) return; const right = b.dataset.a === q.ans;
-  if (!right) { // no buzzer: the wrong one fades, the word is said again, the answer is hinted
-    b.classList.add('no'); tone(300, ac.currentTime, .18, 'sine', .12, out, 240); if (!retry) retry = q; say(q.say); const r = [...$('opts').children].find(x => x.dataset.a === q.ans); r.classList.add('hint'); return;
+  if (answered || $('opts').className) return; const box = $('opts'), me = q;
+  if (b.dataset.a !== q.ans) { // uh-oh, a wait, then the buttons move, so tapping at random is slower than looking
+    misses++; retry = q; box.className = 'wait'; b.classList.add('bad'); const t = ac.currentTime; tone(233, t, .28, 'triangle', .3, out, 220); tone(165, t + .3, .5, 'triangle', .3, out, 147);
+    setTimeout(() => say('Uh-oh. Try again.', q.say), 700);
+    setTimeout(() => { if (q !== me || state !== 'quiz') return; b.classList.remove('bad'); box.replaceChildren(...shuf([...box.children])); box.className = ''; if (misses > 1) [...box.children].find(x => x.dataset.a === q.ans).classList.add('hint'); }, 4200); // help only after two misses
+    return;
   }
-  answered = true;[...$('opts').children].forEach(x => { if (x !== b) x.classList.add('no'); }); b.classList.remove('hint'); b.classList.add('yes'); cheer(); setTimeout(() => say(q.say, 'You did it!'), 900); setTimeout(() => { if (state === 'quiz') startShow(); }, 5000);
+  answered = true;[...box.children].forEach(x => { if (x !== b) x.classList.add('no'); }); b.classList.remove('hint'); b.classList.add('yes'); cheer();
+  setTimeout(() => say(q.say, 'You did it!'), 900); setTimeout(() => { if (state === 'quiz') startShow(); }, 5000);
 }
-function cheer() { // the big success moment
-  const t = ac.currentTime;[60, 64, 67, 72, 76, 79, 84].forEach((n, i) => tone(hz(n), t + i * .09, i > 5 ? 1 : .25, 'triangle', .24, out));[60, 64, 67].forEach(n => tone(hz(n), t + .65, 1.1, 'triangle', .12, out)); for (let i = 0; i < 60; i++) hiss(t + .5 + Math.random() * 2, .035, rnd(900, 2200), .12, out, 'bandpass');
+function cheer() { // the big success moment, for every right answer
+  const t = ac.currentTime;
+  [60, 64, 67, 72, 76, 79, 84].forEach((n, i) => tone(hz(n), t + i * .09, i > 5 ? 1 : .25, 'triangle', .24, out));[60, 64, 67].forEach(n => tone(hz(n), t + .65, 1.1, 'triangle', .12, out)); for (let i = 0; i < 60; i++) hiss(t + .5 + Math.random() * 2, .035, rnd(900, 2200), .12, out, 'bandpass');
   const box = $('quiz'), w = box.clientWidth, h = box.clientHeight, pics = ['⭐', '🎉', '💛', '🎵', '🧅', '✨', q.kind === 'word' ? WORDS[q.ans] : '🌟'];
   for (let i = 0; i < 44; i++) { const e = document.createElement('span'), a = rnd(0, TAU), d = rnd(.3, .75) * w; e.className = 'fly'; e.textContent = pics[i % pics.length]; box.append(e); e.animate([{ transform: 'translate(-50%,-50%) scale(.2)', opacity: 1 }, { transform: `translate(${Math.cos(a) * d * .7}px,${Math.sin(a) * d * .6 - h * .15}px) scale(1.5) rotate(${rnd(-200, 200)}deg)`, opacity: 1, offset: .6 }, { transform: `translate(${Math.cos(a) * d}px,${Math.sin(a) * d * .6 + h * .5}px) scale(1) rotate(${rnd(-400, 400)}deg)`, opacity: 0 }], { duration: rnd(1800, 3000), delay: i * 14, easing: 'ease-out', fill: 'both' }).onfinish = () => e.remove(); }
   $('ask').animate([{ transform: 'scale(1)' }, { transform: 'scale(1.25) rotate(8deg)' }, { transform: 'scale(1.1) rotate(-8deg)' }, { transform: 'scale(1)' }], { duration: 700, iterations: 3 });
 }
 async function startShow() { // 3-2-1, a short show, applause, replay: always in the same order
-  if (state !== 'quiz') return; const me = ++run; place = (place + 1) % SCENES.length; scene = place; parts = []; sur = null; visited = false; busy = energy = near = 0; dolls.forEach(d => d.e = 0); curtain = curtainTo = 1; total = left = +$('len').value;
-  setState('count'); layout(); try { navigator.wakeLock && navigator.wakeLock.request('screen').catch(() => { }); } catch (e) { }
+  if (state !== 'quiz') return; const me = ++run; place = (place + 1) % SCENES.length; scene = place; parts = []; sur = null; energy = hugT = 0; hugs = []; curtain = curtainTo = 1; total = left = +$('len').value;
+  demoT = 0; demoHit = false; setState('demo'); layout(); say('Make them hug!'); try { navigator.wakeLock && navigator.wakeLock.request('screen').catch(() => { }); } catch (e) { }
+  await wait(5000); setState('count');
   for (count = 3; count > 0; count--) { tone(hz(67), ac.currentTime, .3, 'triangle', .3, out); await wait(850); }
-  if (me !== run) return; tone(hz(79), ac.currentTime, .7, 'triangle', .3, out); parts = []; startRec(); setState('show'); curtainTo = 0; song = null; play(SONGS[scene]);
+  if (me !== run) return; tone(hz(79), ac.currentTime, .7, 'triangle', .3, out); parts = []; resetDolls(); startRec(); setState('show'); curtainTo = 0; song = null; play(SONGS[scene]);
 }
 function theEnd() {
   if (state !== 'show') return; if (song) play(song); setState('ending'); applause(); confetti(130); setTimeout(() => { curtainTo = 1; }, 1500);
   setTimeout(() => { if (rec && rec.state === 'recording') rec.stop(); else if (blob) showReplay(); else setState('pick'); }, 3000);
 }
 let url;
-function showReplay() { if (!blob) { setState('pick'); return; } if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(blob); replay.src = url; setState('replay'); replay.play().catch(() => { }); } // if autoplay is refused, "Watch again" plays it
+function showReplay() { if (!blob) { setState('pick'); return; } if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(blob); replay.src = url; told = 0; setState('replay'); replay.play().catch(() => { }); } // if autoplay is refused, "Watch again" plays it
 function newShow() { replay.pause(); openCam().then(ok => setState(ok ? 'pick' : 'hello')); }
 async function save() {
   if (!blob) return; const f = new File([blob], 'puppet-show-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + (blob.type.includes('mp4') ? '.mp4' : '.webm'), { type: blob.type });
@@ -437,25 +467,31 @@ async function save() {
 }
 
 /* ---------- Main picture ---------- */
-let last = 0;
+let last = 0, told = 0;
+function narrate() { // the replay slows at each hug, and the first one is named
+  if (state !== 'replay') return; const t = replay.currentTime, slow = hugs.some(h => t > h - .5 && t < h + 1.3), r = slow ? .45 : 1; if (replay.playbackRate !== r) replay.playbackRate = r;
+  if (!told && hugs.length && t > hugs[0] + .2) { told = 1; say('You made hearts!'); }
+}
 function frame(ms) {
-  requestAnimationFrame(frame); const dt = Math.min(.05, (ms - last) / 1000); last = ms; if (!['count', 'show', 'ending', 'cloth'].includes(state)) return; const t = ms / 1000;
+  requestAnimationFrame(frame); narrate(); const dt = Math.min(.05, (ms - last) / 1000); last = ms; if (!['demo', 'count', 'show', 'ending', 'cloth'].includes(state)) return; const t = ms / 1000;
   g.drawImage(backC, 0, 0); const ok = grabFrame();
-  if (ok) { motion(); findFace(ms, dt); if (key && !picking && gl) g.drawImage(cutout(), 0, 0); else { if (!picking) { fg.globalCompositeOperation = 'destination-in'; fg.drawImage(mask, 0, 0); fg.globalCompositeOperation = 'source-over'; } g.drawImage(fc, R.x, R.y); } }
+  if (ok) { motion(); findFace(ms, dt); if (key && !picking && gl) g.drawImage(cutout(), R.x, R.y); else { if (!picking) { fg.globalCompositeOperation = 'destination-in'; fg.drawImage(mask, 0, 0); fg.globalCompositeOperation = 'source-over'; } g.drawImage(fc, R.x, R.y); } }
   const beat = song && ac ? Math.max(0, ac.currentTime - songT0) / SPB[song] : 0;
   if (song === 'spooky') { g.fillStyle = 'rgba(30,14,70,.34)'; g.fillRect(0, 0, W, H); for (let i = 0; i < 5; i++) glow(g, ((i * 330 + t * 28) % (W + 500)) - 250, 610 + Math.sin(t * .6 + i) * 24, 230, 'rgba(205,220,255,.3)'); }
   if (song === 'dance') { // lights swing smoothly on the beat; no strobe
     g.globalCompositeOperation = 'lighter';['255,70,170', '70,190,255', '255,215,60', '120,255,120'].forEach((c, i) => { const x = W * (i + .5) / 4, a = Math.sin(beat * Math.PI / 2 + i * 1.4) * .42, q = g.createLinearGradient(x, 0, x + Math.sin(a) * H, H); q.addColorStop(0, `rgba(${c},${.34 + energy * .25})`); q.addColorStop(1, `rgba(${c},0)`); poly(g, q, x - 8, -10, x + 8, -10, x + Math.tan(a) * H + 120, H, x + Math.tan(a) * H - 120, H); }); g.globalCompositeOperation = 'source-over';
   }
   if (!picking) g.drawImage(frontC, 0, 0);
-  const fx = SCENES[scene].fx; for (let i = 0; i < 14; i++) { const x = (i * 211 + Math.sin(t * .5 + i) * 60 + W) % W, y = fx === 'ember' ? H - ((t * 45 + i * 97) % H) : 90 + (i * 131) % 520 + Math.sin(t * .8 + i * 2) * 30; g.globalAlpha = .35 + .3 * Math.sin(t * 1.5 + i); el(g, x, y, 4, 4, fx === 'ember' ? '#ffab3d' : fx === 'star' ? '#fff' : '#f4ff8a'); } g.globalAlpha = 1;
+  const fx = SCENES[scene].fx; for (let i = 0; i < 6; i++) { const x = (i * 211 + Math.sin(t * .5 + i) * 60 + W) % W, y = fx === 'ember' ? H - ((t * 45 + i * 97) % H) : 90 + (i * 131) % 520 + Math.sin(t * .8 + i * 2) * 30; g.globalAlpha = .35 + .3 * Math.sin(t * 1.5 + i); el(g, x, y, 4, 4, fx === 'ember' ? '#ffab3d' : fx === 'star' ? '#fff' : '#f4ff8a'); } g.globalAlpha = 1;
   if (ok && !picking) { drawHat(); if (state === 'show') react(dt); }
+  if (state !== 'show') hugT = Math.max(0, hugT - dt); drawHug();
   drawSurprise(dt); drawParts(dt);
   if (state === 'show' && curtain < .1) { left -= dt; if (left <= 0) theEnd(); }
   for (let i = 0; i < 10; i++) { // ten lamps go out one by one: time left
     const lit = state !== 'show' || i < Math.ceil(left / total * 10), x = W * (i + .5) / 10; if (lit) { g.save(); g.globalAlpha = .4 + energy * .5; glow(g, x, 26, 60, COL[i % 4]); g.restore(); } el(g, x, 24, 15, 18, lit ? COL[i % 4] : '#3a3a3a');
   }
   curtain += clamp(curtainTo - curtain, -dt * 1.25, dt * 1.25); drawCurtain(curtain * curtain * (3 - 2 * curtain), t);
+  if (state === 'demo') drawDemo(dt);
   if (state === 'count' && count > 0) { g.fillStyle = '#ffe45c'; g.strokeStyle = '#5a0c15'; g.lineWidth = 22; g.lineJoin = 'round'; g.font = '900 380px ui-rounded, "Arial Rounded MT Bold", system-ui'; g.textAlign = 'center'; g.strokeText(count, W / 2, H * .68); g.fillText(count, W / 2, H * .68); }
   if (picking) { rr(g, W / 2 - 270, 40, 540, 70, 24, 'rgba(0,0,0,.7)'); g.fillStyle = '#fff'; g.font = '700 30px system-ui'; g.textAlign = 'center'; g.fillText('Tap the cloth behind him', W / 2, 86); }
 }
@@ -466,7 +502,7 @@ function drawCurtain(k, t) {
 /* ---------- Wiring ---------- */
 $('go').onclick = async () => { initAudio(); ac.resume(); if (!finder) loadFinder(); $('go').disabled = true; const ok = await openCam(); $('go').disabled = false; if (ok) setState('pick'); };
 $('start').onclick = startQuiz; $('ask').onclick = () => { if (q && $('opts').children.length) say(q.say); }; $('save').onclick = save;
-for (const [id, def] of [['len', '10'], ['learn', 'mix'], ['many', '3'], ['talk', '50']]) {
+for (const [id, def] of [['len', '20'], ['learn', 'mix'], ['many', '3'], ['talk', '50']]) {
   let v; try { v = localStorage.getItem('puppet-' + id); } catch (e) { } $(id).value = v || def; if (!$(id).value) $(id).value = def;
   $(id).onchange = () => { try { localStorage.setItem('puppet-' + id, $(id).value); } catch (e) { } };
 }
@@ -476,7 +512,7 @@ $('cloth').onclick = () => { if (!gl && !initGL()) return; setState('cloth'); la
 $('clothOff').onclick = () => { key = null; picking = false; setRect(); };
 cv.onpointerdown = e => {
   if (state !== 'show' && state !== 'cloth') return; const b = cv.getBoundingClientRect(), k = Math.min(b.width / W, b.height / H), x = (e.clientX - b.left - (b.width - W * k) / 2) / k, y = (e.clientY - b.top - (b.height - H * k) / 2) / k;
-  if (picking) { if (!grabFrame()) return; const d = fg.getImageData(clamp(x - 8, 0, W - 16), clamp(y - 8, 0, H - 16), 16, 16).data, s = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (let j = 0; j < 3; j++) s[j] += d[i + j] / 256; key = s; picking = false; setRect(); setTimeout(() => { if (state === 'cloth') setState('pick'); }, 4000); } else for (let i = 0; i < 10; i++) spark(x + rnd(-20, 20), y + rnd(-20, 20));
+  if (picking) { if (!grabFrame()) return; const d = fg.getImageData(clamp(x - R.x - 8, 0, R.w - 16), clamp(y - R.y - 8, 0, R.h - 16), 16, 16).data, s = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (let j = 0; j < 3; j++) s[j] += d[i + j] / 256; key = s; picking = false; setRect(); setTimeout(() => { if (state === 'cloth') setState('pick'); }, 4000); } else for (let i = 0; i < 10; i++) spark(x + rnd(-20, 20), y + rnd(-20, 20));
 };
 document.addEventListener('pointerdown', () => { if (ac && ac.state !== 'running') ac.resume(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && state === 'show') { ac.resume(); openCam().then(ok => { if (ok) cam.play().catch(() => { }); }); } });
